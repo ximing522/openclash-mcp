@@ -1,0 +1,32 @@
+{
+  "name": "openclash-mcp",
+  "version": "1.1.0",
+  "description": "Remote Streamable HTTP MCP Server for managing OpenWrt OpenClash (Mihomo/Meta) via Mihomo API + SSH, with systemd and proot/userspace-Tailscale sandbox support",
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "dotenv": "^16.4.7",
+    "js-yaml": "^4.1.0",
+    "socks": "^2.8.3",
+    "socks-proxy-agent": "^8.0.5",
+    "ssh2": "^1.16.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.10.0",
+    "@types/ssh2": "^1.15.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

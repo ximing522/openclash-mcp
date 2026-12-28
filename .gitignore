@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+keys/
+run/
+logs/
+tailscale-state/
+*.log
+*.tar.gz

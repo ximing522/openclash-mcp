@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenClash Remote MCP Server (Streamable HTTP)
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/openclash-mcp
+EnvironmentFile=/opt/openclash-mcp/.env
+ExecStart=/usr/bin/env node /opt/openclash-mcp/dist/index.js
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/openclash-mcp
+
+[Install]
+WantedBy=multi-user.target
