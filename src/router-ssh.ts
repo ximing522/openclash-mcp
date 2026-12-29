@@ -410,7 +410,7 @@ export class RouterSshClient {
   }
 
   async getLogs(lines: number, keyword?: string): Promise<string> {
-    const safeLines = Math.min(Math.max(Math.floor(lines), 1), 1000);
+    const safeLines = Math.min(Math.max(Math.floor(lines), 1), 5000);
     const base = `tail -n ${safeLines} ${shellQuote(this.cfg.openclashLogFile)} 2>/dev/null || true`;
     const res = await this.exec(base);
     if (!keyword) return res.stdout;

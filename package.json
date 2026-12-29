@@ -1,6 +1,6 @@
 {
   "name": "openclash-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Remote Streamable HTTP MCP Server for managing OpenWrt OpenClash (Mihomo/Meta) via Mihomo API + SSH, with systemd and proot/userspace-Tailscale sandbox support",
   "type": "module",
   "main": "dist/index.js",

@@ -4,6 +4,11 @@ import { z } from "zod";
 import type { AppConfig } from "./config.js";
 import { MihomoClient } from "./mihomo.js";
 import { assertSafeConfigName, RouterSshClient } from "./router-ssh.js";
+import {
+  addRuleLinePreservingComments,
+  deleteRuleLinePreservingComments,
+  matchDomainAgainstActiveRules,
+} from "./rule-editor.js";
 
 function jsonResult(data: unknown) {
   return {
@@ -25,7 +30,7 @@ export function createOpenClashMcpServer(cfg: AppConfig): McpServer {
 
   const server = new McpServer({
     name: "openclash-mcp",
-    version: "1.0.0",
+    version: "1.2.0",
   });
 
   // 1. 状态总览
@@ -532,7 +537,7 @@ export function createOpenClashMcpServer(cfg: AppConfig): McpServer {
     "openclash_logs_get",
     "Read the tail of /tmp/openclash.log on the router with optional keyword filter.",
     {
-      lines: z.number().int().min(1).max(1000).default(100),
+      lines: z.number().int().min(1).max(5000).default(100),
       keyword: z.string().optional().describe("Case-insensitive filter substring."),
     },
     async ({ lines, keyword }) => {
@@ -574,6 +579,215 @@ export function createOpenClashMcpServer(cfg: AppConfig): McpServer {
         }
         const restarted = await ssh.restartOpenclash();
         return jsonResult({ ok: true, action: "restart", ...restarted });
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  // 18. 直接追加单条分流规则（保留注释 + clash_meta -t 校验 + 自动备份）
+  server.tool(
+    "openclash_rule_add",
+    "Insert a single routing rule line into `rules:` of an OpenClash YAML config while preserving comments and formatting, validated with `clash_meta -t` and backed up before saving.",
+    {
+      rule: z
+        .string()
+        .min(3)
+        .describe("Full rule line without leading '- ', e.g. 'DOMAIN-SUFFIX,example.com,🤖 AI 服务'."),
+      filename: z
+        .string()
+        .optional()
+        .describe("Target config filename in /etc/openclash/config; omit to edit the active UCI config."),
+      position: z
+        .enum(["top", "before_match", "before_rule", "after_rule"])
+        .default("top")
+        .describe("Where to insert the rule inside `rules:`."),
+      anchor: z
+        .string()
+        .optional()
+        .describe("Rule text or substring anchor required for before_rule / after_rule."),
+      applyMode: z
+        .enum(["none", "reload", "restart"])
+        .default("none")
+        .describe("Optional apply step after saving: none, reload (Mihomo API), or restart (/etc/init.d/openclash restart)."),
+    },
+    async ({ rule, filename, position, anchor, applyMode }) => {
+      try {
+        let targetName: string;
+        if (filename) {
+          targetName = assertSafeConfigName(filename);
+        } else {
+          const uci = await ssh.getUciOpenclash();
+          if (!uci.config_path) {
+            throw new Error("No filename specified and UCI openclash.config.config_path is empty.");
+          }
+          targetName = assertSafeConfigName(path.posix.basename(uci.config_path));
+        }
+
+        const remotePath = path.posix.join(cfg.openclashConfigDir, targetName);
+        const original = await ssh.readRemoteFile(remotePath);
+        const edited = addRuleLinePreservingComments(original, rule, position, anchor);
+        const saved = await ssh.writeConfigSafely(targetName, edited.content);
+
+        let applyResult: unknown = "not_requested";
+        if (applyMode === "reload") {
+          await mihomo.reloadConfig(saved.path);
+          applyResult = "reloaded_via_mihomo_api";
+        } else if (applyMode === "restart") {
+          applyResult = await ssh.restartOpenclash();
+        }
+
+        return jsonResult({
+          ok: true,
+          path: saved.path,
+          backupPath: saved.backupPath,
+          insertedLine: edited.insertedLine,
+          insertedAtLineNumber: edited.insertedAtLineNumber,
+          applyMode,
+          applyResult,
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  // 19. 直接删除单条分流规则（保护 MATCH + 保留注释 + clash_meta -t 校验 + 自动备份）
+  server.tool(
+    "openclash_rule_delete",
+    "Delete a single exact routing rule from `rules:` of an OpenClash YAML config while preserving comments (MATCH is protected), validated with `clash_meta -t` and backed up before saving.",
+    {
+      rule: z
+        .string()
+        .min(3)
+        .describe("Exact rule text without leading '- ', e.g. 'DOMAIN-SUFFIX,example.com,🤖 AI 服务'."),
+      filename: z
+        .string()
+        .optional()
+        .describe("Target config filename in /etc/openclash/config; omit to edit the active UCI config."),
+      applyMode: z
+        .enum(["none", "reload", "restart"])
+        .default("none")
+        .describe("Optional apply step after saving: none, reload, or restart."),
+    },
+    async ({ rule, filename, applyMode }) => {
+      try {
+        let targetName: string;
+        if (filename) {
+          targetName = assertSafeConfigName(filename);
+        } else {
+          const uci = await ssh.getUciOpenclash();
+          if (!uci.config_path) {
+            throw new Error("No filename specified and UCI openclash.config.config_path is empty.");
+          }
+          targetName = assertSafeConfigName(path.posix.basename(uci.config_path));
+        }
+
+        const remotePath = path.posix.join(cfg.openclashConfigDir, targetName);
+        const original = await ssh.readRemoteFile(remotePath);
+        const edited = deleteRuleLinePreservingComments(original, rule);
+        const saved = await ssh.writeConfigSafely(targetName, edited.content);
+
+        let applyResult: unknown = "not_requested";
+        if (applyMode === "reload") {
+          await mihomo.reloadConfig(saved.path);
+          applyResult = "reloaded_via_mihomo_api";
+        } else if (applyMode === "restart") {
+          applyResult = await ssh.restartOpenclash();
+        }
+
+        return jsonResult({
+          ok: true,
+          path: saved.path,
+          backupPath: saved.backupPath,
+          removedLine: edited.removedLine,
+          removedLineNumber: edited.removedLineNumber,
+          applyMode,
+          applyResult,
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  // 20. 按域名联合查询：历史日志命中 + 实时活跃连接 + 静态规则匹配
+  server.tool(
+    "openclash_domain_trace",
+    "Trace how a domain is handled across three sources: (1) historical hits in /tmp/openclash.log, (2) live active connections in Mihomo, and (3) static matching inline rules / intervening rule-sets.",
+    {
+      domain: z.string().min(1).describe("Domain or host substring to trace, e.g. 'aicode.googleapis.com'."),
+      logScanLines: z
+        .number()
+        .int()
+        .min(50)
+        .max(5000)
+        .default(1500)
+        .describe("How many recent lines of /tmp/openclash.log to scan."),
+      maxLogHits: z.number().int().min(1).max(100).default(30),
+    },
+    async ({ domain, logScanLines, maxLogHits }) => {
+      try {
+        const needle = domain.trim().toLowerCase();
+        const [logRaw, connData, rulesData, runtimeCfg] = await Promise.all([
+          ssh.getLogs(logScanLines, needle).catch((e) => `ERROR: ${String(e)}`),
+          mihomo.getConnections().catch(() => ({ downloadTotal: 0, uploadTotal: 0, connections: [] })),
+          mihomo.getRules().catch(() => ({ rules: [] })),
+          mihomo.getConfigs().catch(() => ({})),
+        ]);
+
+        const logLines = logRaw
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+        const activeHits = (connData.connections ?? [])
+          .filter((c) => {
+            const meta = (c.metadata ?? {}) as Record<string, unknown>;
+            const host = String(meta.host || meta.sniffHost || meta.destinationIP || "").toLowerCase();
+            return host.includes(needle);
+          })
+          .map((c) => {
+            const meta = (c.metadata ?? {}) as Record<string, unknown>;
+            return {
+              id: c.id,
+              host: meta.host || meta.sniffHost || meta.destinationIP,
+              network: meta.network,
+              dstPort: meta.destinationPort,
+              rule: c.rule,
+              rulePayload: c.rulePayload,
+              chains: c.chains,
+              upload: c.upload,
+              download: c.download,
+              start: c.start,
+            };
+          });
+
+        const staticMatch = matchDomainAgainstActiveRules(needle, rulesData.rules ?? []);
+        const logLevel = String((runtimeCfg as Record<string, unknown>)["log-level"] ?? "unknown");
+
+        return jsonResult({
+          domain: needle,
+          currentLogLevel: logLevel,
+          logLevelNote:
+            logLevel === "warning" || logLevel === "error"
+              ? "Current Mihomo log-level is warning/error; /tmp/openclash.log records warnings/errors rather than every normal connection. Check activeConnections and staticRuleMatches for live routing."
+              : null,
+          activeConnections: {
+            count: activeHits.length,
+            items: activeHits.slice(0, 30),
+          },
+          staticRuleMatches: {
+            firstDirectMatch: staticMatch.directMatches[0] ?? null,
+            allDirectMatches: staticMatch.directMatches.slice(0, 15),
+            precedingRuleSets: staticMatch.ruleSetsBeforeFirstMatch,
+          },
+          historicalLogHits: {
+            scannedTailLines: logScanLines,
+            matchedCount: logLines.length,
+            items: logLines.slice(-maxLogHits),
+          },
+        });
       } catch (err) {
         return errorResult(err);
       }

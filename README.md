@@ -15,8 +15,8 @@ AI 客户端 ──(Tailscale WireGuard + Bearer Token)──▶ openclash-mcp (
 ```
 
 - **双通道分工**：
-  - **运行态（8 个工具）**：直连路由器 Mihomo `:9090` External Controller API，秒级查策略组、切节点、测速、看活跃连接、刷新 providers。
-  - **配置/运维态（9 个工具）**：纯 SSH stdin/stdout 管道操作 `/etc/openclash/config/*.yaml`、UCI 与日志，**无需在 OpenWrt Dropbear 安装 `openssh-sftp-server`**。
+  - **运行态（9 个工具）**：直连路由器 Mihomo `:9090` External Controller API，秒级查策略组、切节点、测速、看活跃连接、按域名联合追踪命中、刷新 providers。
+  - **配置/运维态（11 个工具）**：纯 SSH stdin/stdout 管道操作 `/etc/openclash/config/*.yaml`、行级精准增删单条分流规则（保留原 YAML 注释）、查 UCI 与历史日志，**无需在 OpenWrt Dropbear 安装 `openssh-sftp-server`**。
 - **三层防断网保护**：
   1. 本地先行校验 YAML 语法及 Go RE2 正则兼容性（自动拦截 Mihomo 不支持的 `(?=...)` / `(?!...)` 零宽断言）；
   2. 上传临时文件到路由器执行 `clash_meta -t` 内核实测校验，失败拒绝落盘；
@@ -158,7 +158,7 @@ tailscale up --accept-dns=false --hostname=openwrt-router --netfilter-mode=off
 
 ---
 
-## 内置 17 个 MCP 工具一览
+## 内置 20 个 MCP 工具一览
 
 | 类别 | 工具名 | 说明 |
 | :--- | :--- | :--- |
@@ -170,14 +170,17 @@ tailscale up --accept-dns=false --hostname=openwrt-router --netfilter-mode=off
 | 运行态 (API) | `openclash_providers_manage` | 查看或刷新 `proxy-providers` / `rule-providers` |
 | 运行态 (API) | `openclash_connections_summary` | 按域名和策略链聚合活跃连接与总流量 |
 | 运行态 (API) | `openclash_connections_close` | 断开单条或全部活跃连接 |
+| 联合诊断 | `openclash_domain_trace` | 按域名联合查 `/tmp/openclash.log` 历史日志命中 + 实时连接 + 静态规则匹配 |
 | 配置态 (SSH) | `openclash_uci_get` | 只读查询 OpenWrt UCI `openclash.config` |
 | 配置态 (SSH) | `openclash_config_list` | 列出 `/etc/openclash/config` 与历史备份 |
 | 配置态 (SSH) | `openclash_config_get` | 分段读取配置文件 |
 | 配置态 (SSH) | `openclash_config_validate` | 本地 YAML+RE2 + 路由器 `clash_meta -t` 干跑校验 |
 | 配置态 (SSH) | `openclash_config_write` | 校验 → 自动备份 → 原子写入 → 可选热重载 |
+| 配置态 (SSH) | `openclash_rule_add` | 行级精准追加单条分流规则（保留 YAML 注释、支持定位锚点与校验备份） |
+| 配置态 (SSH) | `openclash_rule_delete` | 行级精准删除单条分流规则（保护 `MATCH`、保留注释与校验备份） |
 | 配置态 (SSH) | `openclash_config_switch` | 校验并切换 UCI `config_path`（可选热重载/重启） |
 | 配置态 (SSH) | `openclash_config_rollback` | 从历史备份安全回滚 |
-| 运维态 (SSH) | `openclash_logs_get` | 读取 `/tmp/openclash.log` 尾部日志（支持关键字过滤） |
+| 运维态 (SSH) | `openclash_logs_get` | 读取 `/tmp/openclash.log` 尾部日志（支持关键字过滤，最多 5000 行） |
 | 运维态 (SSH) | `openclash_service_action` | `status` / `reload`（热重载）/ `restart`（先 `-t` 校验再重启） |
 
 ---
